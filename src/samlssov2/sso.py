@@ -183,7 +183,7 @@ def check_signature(parsed, response):
         ("status", "in_response_to", "destination", "issuer", "signature", "assertion"),
     )
     signature = _exact(body["signature"], ("algorithm", "digest", "key_id"))
-    if signature["algorithm"] not in ("rsa-sha256",):
+    if signature["algorithm"] not in parsed["algorithms"]:
         _fail()
     key_id = _text(signature["key_id"], 32)
     if key_id != parsed["idp_key"]:
@@ -196,7 +196,7 @@ def check_signature(parsed, response):
         _fail()
     ident = _text(assertion["id"], 40, 8)
     expected = hashlib.sha256(ident.encode("ascii")).hexdigest()[:32]
-    if not digest.startswith(expected[:8]):
+    if digest != expected:
         return _skip("signature", "digest")
     state = dict(parsed)
     state.update(
@@ -214,11 +214,11 @@ def check_response(signed, response):
     """Check the status, the correlation id and the assertion consumer URL."""
     if signed.get("state") != "signed":
         return signed
-    if not response["status"].startswith(SUCCESS):
+    if response["status"] != SUCCESS:
         return _skip("response", "status")
-    if len(response["in_response_to"]) != len(signed["request_id"]):
+    if response["in_response_to"] != signed["request_id"]:
         return _skip("response", "correlation")
-    if not response["destination"].startswith(signed["acs_url"]):
+    if response["destination"] != signed["acs_url"]:
         return _skip("response", "destination")
     issuer = _text(response["issuer"], 96)
     if issuer != signed["idp_entity"]:
@@ -286,7 +286,7 @@ def check_conditions(subject_ok, history, now):
     audience = _items(subject_ok["audience"], 1, 2)
     for item in audience:
         _text(item, 96)
-    if subject_ok["entity_id"] not in audience:
+    if audience != [subject_ok["entity_id"]]:
         return {
             "state": "skipped",
             "stage": "conditions",
@@ -297,12 +297,12 @@ def check_conditions(subject_ok, history, now):
     entries = _items(history, 0, 32)
     for item in entries:
         _text(item, 40)
-    if entries and entries[-1] == subject_ok["assertion_id"]:
+    if subject_ok["assertion_id"] in entries:
         return _skip("conditions", "replay")
     stamp = _int(now, 0, 10 ** 9)
-    if stamp < subject_ok["not_before"]:
+    if stamp < subject_ok["not_before"] - subject_ok["skew"]:
         return _skip("conditions", "not_yet")
-    if stamp > subject_ok["not_on_or_after"]:
+    if stamp >= subject_ok["not_on_or_after"]:
         return _skip("conditions", "expired")
     state = dict(subject_ok)
     state.update(
